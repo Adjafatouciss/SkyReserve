@@ -5,10 +5,12 @@ import com.example.reservation_billets1.Repository.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * Crée des données de démonstration au démarrage, pour que les visiteurs
@@ -25,6 +27,27 @@ public class DonneesDemo implements CommandLineRunner {
     public static final String EMAIL_VOYAGEUR = "demo@skyreserve.ca";
     public static final String EMAIL_ADMIN = "admin@skyreserve.ca";
     public static final String MOT_DE_PASSE_DEMO = "demo1234";
+
+    /**
+     * Vol de démonstration : départ dans « joursAvantDepart » jours,
+     * arrivée le même jour ou le lendemain (« arriveeLendemain »).
+     */
+    private record VolDemo(String numero, int joursAvantDepart, String heureDepart,
+                           boolean arriveeLendemain, String heureArrivee, double prix,
+                           String compagnie, String avion, String depart, String arrivee) {}
+
+    // compagnie = code compagnie, avion = immatriculation, départ/arrivée = code aéroport
+    private static final List<VolDemo> VOLS_DEMO = List.of(
+            new VolDemo("AC870", 14, "19:30", true, "08:35", 689.0, "AC", "C-GDEM", "YUL", "CDG"),
+            new VolDemo("AF345", 16, "11:20", false, "13:10", 712.0, "AF", "F-GDEM", "CDG", "YUL"),
+            new VolDemo("HC401", 21, "22:45", true, "08:05", 845.0, "HC", "6V-DEM", "YUL", "DSS"),
+            new VolDemo("HC402", 30, "10:15", false, "15:40", 829.0, "HC", "6V-DEM", "DSS", "YUL"),
+            new VolDemo("AC402", 7, "07:00", false, "08:20", 189.0, "AC", "C-GDEM", "YUL", "YYZ"),
+            new VolDemo("AC405", 9, "18:00", false, "19:20", 175.0, "AC", "C-GDEM", "YYZ", "YUL"),
+            new VolDemo("AF718", 25, "16:05", false, "21:30", 399.0, "AF", "F-GDEM", "CDG", "DSS"));
+
+    /** Un vol de démo qui part dans moins de 2 jours est repoussé dans le futur. */
+    private static final int JOURS_MINIMUM_AVANT_DEPART = 2;
 
     private final boolean active;
     private final CompagnieAerienneRepository compagnies;
@@ -61,36 +84,71 @@ public class DonneesDemo implements CommandLineRunner {
 
         creerComptesDemo();
 
-        // Les vols ne sont créés qu'une seule fois (base vide)
-        if (vols.count() > 0) {
-            return;
-        }
-
-        // Compagnies
+        // Compagnies, avions et aéroports : créés seulement s'ils manquent
         CompagnieAerienne airCanada = compagnie("Air Canada", "Canada", "AC");
         CompagnieAerienne airFrance = compagnie("Air France", "France", "AF");
         CompagnieAerienne airSenegal = compagnie("Air Sénégal", "Sénégal", "HC");
 
-        // Avions
-        Avion a330 = avion("Airbus A330", 297, "C-GDEM", airCanada);
-        Avion b777 = avion("Boeing 777", 380, "F-GDEM", airFrance);
-        Avion a321 = avion("Airbus A321neo", 190, "6V-DEM", airSenegal);
+        avion("Airbus A330", 297, "C-GDEM", airCanada);
+        avion("Boeing 777", 380, "F-GDEM", airFrance);
+        avion("Airbus A321neo", 190, "6V-DEM", airSenegal);
 
-        // Aéroports
-        Aeroport montreal = aeroport("Montréal-Trudeau", "Montréal", "Canada", "YUL");
-        Aeroport paris = aeroport("Paris-Charles-de-Gaulle", "Paris", "France", "CDG");
-        Aeroport dakar = aeroport("Blaise-Diagne", "Dakar", "Sénégal", "DSS");
-        Aeroport toronto = aeroport("Toronto-Pearson", "Toronto", "Canada", "YYZ");
+        aeroport("Montréal-Trudeau", "Montréal", "Canada", "YUL");
+        aeroport("Paris-Charles-de-Gaulle", "Paris", "France", "CDG");
+        aeroport("Blaise-Diagne", "Dakar", "Sénégal", "DSS");
+        aeroport("Toronto-Pearson", "Toronto", "Canada", "YYZ");
 
-        // Vols : dates calculées à partir d'aujourd'hui pour rester toujours à venir
-        LocalDate j = LocalDate.now();
-        vol("AC870", j.plusDays(14), "19:30", j.plusDays(15), "08:35", 689.0, airCanada, a330, montreal, paris);
-        vol("AF345", j.plusDays(16), "11:20", j.plusDays(16), "13:10", 712.0, airFrance, b777, paris, montreal);
-        vol("HC401", j.plusDays(21), "22:45", j.plusDays(22), "08:05", 845.0, airSenegal, a321, montreal, dakar);
-        vol("HC402", j.plusDays(30), "10:15", j.plusDays(30), "15:40", 829.0, airSenegal, a321, dakar, montreal);
-        vol("AC402", j.plusDays(7), "07:00", j.plusDays(7), "08:20", 189.0, airCanada, a330, montreal, toronto);
-        vol("AC405", j.plusDays(9), "18:00", j.plusDays(9), "19:20", 175.0, airCanada, a330, toronto, montreal);
-        vol("AF718", j.plusDays(25), "16:05", j.plusDays(25), "21:30", 399.0, airFrance, b777, paris, dakar);
+        // Vols de démo : chaque vol manquant est recréé, puis les dates sont mises à jour
+        for (VolDemo demo : VOLS_DEMO) {
+            boolean existe = vols.findAll().stream().anyMatch(v -> demo.numero().equals(v.getNumeroVol()));
+            if (!existe) {
+                creerVol(demo);
+            }
+        }
+        rafraichirDatesVolsDemo();
+    }
+
+    /**
+     * Chaque nuit à 4 h (et au démarrage) : les vols de démonstration déjà passés,
+     * ou qui partent bientôt, sont repoussés dans le futur. Ainsi, un visiteur
+     * trouve toujours des vols à réserver, même si l'application reste allumée longtemps.
+     */
+    @Scheduled(cron = "0 0 4 * * *", zone = "America/Toronto")
+    public void rafraichirDatesVolsDemo() {
+        if (!active) {
+            return;
+        }
+        LocalDate limite = LocalDate.now().plusDays(JOURS_MINIMUM_AVANT_DEPART);
+
+        for (Vol vol : vols.findAll()) {
+            VolDemo demo = VOLS_DEMO.stream()
+                    .filter(d -> d.numero().equals(vol.getNumeroVol()))
+                    .findFirst().orElse(null);
+            if (demo == null) {
+                continue; // vol ajouté par un admin : on n'y touche pas
+            }
+            LocalDate depart;
+            try {
+                depart = LocalDate.parse(vol.getDateDepart());
+            } catch (Exception e) {
+                depart = LocalDate.MIN; // date illisible : on la remplace
+            }
+            if (depart.isBefore(limite)) {
+                appliquerDates(vol, demo);
+                vols.save(vol);
+            }
+        }
+    }
+
+
+    /** Dates du vol calculées à partir d'aujourd'hui. */
+    private void appliquerDates(Vol v, VolDemo demo) {
+        LocalDate depart = LocalDate.now().plusDays(demo.joursAvantDepart());
+        LocalDate arrivee = demo.arriveeLendemain() ? depart.plusDays(1) : depart;
+        v.setDateDepart(depart.toString());
+        v.setHeureDepart(demo.heureDepart());
+        v.setDateArrivee(arrivee.toString());
+        v.setHeureArrivee(demo.heureArrivee());
     }
 
     private void creerComptesDemo() {
@@ -117,6 +175,10 @@ public class DonneesDemo implements CommandLineRunner {
     }
 
     private CompagnieAerienne compagnie(String nom, String pays, String code) {
+        CompagnieAerienne existante = trouverCompagnie(code);
+        if (existante != null) {
+            return existante;
+        }
         CompagnieAerienne c = new CompagnieAerienne();
         c.setNomCompagnie(nom);
         c.setPays(pays);
@@ -125,6 +187,10 @@ public class DonneesDemo implements CommandLineRunner {
     }
 
     private Avion avion(String modele, int capacite, String immatriculation, CompagnieAerienne compagnie) {
+        Avion existant = trouverAvion(immatriculation);
+        if (existant != null) {
+            return existant;
+        }
         Avion a = new Avion();
         a.setModele(modele);
         a.setCapacite(capacite);
@@ -134,6 +200,10 @@ public class DonneesDemo implements CommandLineRunner {
     }
 
     private Aeroport aeroport(String nom, String ville, String pays, String code) {
+        Aeroport existant = trouverAeroport(code);
+        if (existant != null) {
+            return existant;
+        }
         Aeroport a = new Aeroport();
         a.setNomAeroport(nom);
         a.setVille(ville);
@@ -142,20 +212,30 @@ public class DonneesDemo implements CommandLineRunner {
         return aeroports.save(a);
     }
 
-    private void vol(String numero, LocalDate dateDepart, String heureDepart,
-                     LocalDate dateArrivee, String heureArrivee, double prix,
-                     CompagnieAerienne compagnie, Avion avion, Aeroport depart, Aeroport arrivee) {
+    private void creerVol(VolDemo demo) {
         Vol v = new Vol();
-        v.setNumeroVol(numero);
-        v.setDateDepart(dateDepart.toString());
-        v.setHeureDepart(heureDepart);
-        v.setDateArrivee(dateArrivee.toString());
-        v.setHeureArrivee(heureArrivee);
-        v.setPrix(prix);
-        v.setCompagnieAerienne(compagnie);
-        v.setAvion(avion);
-        v.setAeroportDepart(depart);
-        v.setAeroportArrivee(arrivee);
+        v.setNumeroVol(demo.numero());
+        appliquerDates(v, demo);
+        v.setPrix(demo.prix());
+        v.setCompagnieAerienne(trouverCompagnie(demo.compagnie()));
+        v.setAvion(trouverAvion(demo.avion()));
+        v.setAeroportDepart(trouverAeroport(demo.depart()));
+        v.setAeroportArrivee(trouverAeroport(demo.arrivee()));
         vols.save(v);
+    }
+
+    private CompagnieAerienne trouverCompagnie(String code) {
+        return compagnies.findAll().stream()
+                .filter(c -> code.equals(c.getCodeCompagnie())).findFirst().orElse(null);
+    }
+
+    private Avion trouverAvion(String immatriculation) {
+        return avions.findAll().stream()
+                .filter(a -> immatriculation.equals(a.getImmatriculation())).findFirst().orElse(null);
+    }
+
+    private Aeroport trouverAeroport(String code) {
+        return aeroports.findAll().stream()
+                .filter(a -> code.equals(a.getCodeAeroport())).findFirst().orElse(null);
     }
 }
